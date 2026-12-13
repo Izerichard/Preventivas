@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Preventivas de seguridad</title>
+<meta name="claude:search" content="Aplicación para capturar preventivas de seguridad en el celular. Carga una plantilla de personal en Excel o CSV, inicia sesión con número de empleado, registra hallazgos con área y acción, y exporta las capturas a un archivo Excel. Parecida a un registro de hallazgos o formulario de inspección.">
+<style>
+*{box-sizing:border-box}body{margin:0;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px);color-scheme:light;font-family:system-ui,sans-serif;background:#f3f4f6;color:#1f2933}
+header{background:#1f2933;color:#fff;padding:14px 16px;border-bottom:4px solid #f5b700;font-size:19px;font-weight:600}
+main{max-width:640px;margin:auto;padding:12px}
+section{background:#fff;border-radius:10px;padding:14px;margin-bottom:12px}
+h2{font-size:16px;margin:0 0 8px}label{display:block;font-size:13px;margin:10px 0 4px}
+input,select,textarea,button{width:100%;font:inherit;padding:11px;border:1px solid #cbd2d9;border-radius:8px;background:#fff;color:inherit}
+button{background:#1f2933;color:#fff;border:0;margin-top:12px;font-weight:600}
+button.sec{background:#e4e7eb;color:#1f2933}
+#ficha{margin-top:8px;padding:10px;border-radius:8px;background:#e4e7eb;font-size:14px}
+#ficha.ok{background:#e3f6e8}#ficha.no{background:#fde8e8}
+.reg{border-top:1px solid #e4e7eb;padding:8px 0;font-size:14px}
+small{color:#616e7c}
+details{margin-top:12px}summary{font-size:14px;color:#616e7c;padding:6px 0}.reg button{width:auto;padding:4px 10px;margin:4px 0;background:#fde8e8;color:#8a1c1c}
+.cargado{display:block;white-space:pre-line;overflow-wrap:anywhere;background:#e3f6e8;color:#14532d;border-radius:8px;padding:10px}[hidden]{display:none}
+</style></head><body>
+<header>Preventivas de seguridad</header>
+<main>
+<section>
+<h2>1. Base de datos de plantilla</h2>
+<small id="estadoEmp"></small>
+<label for="lista_emp">Cargar plantilla de personal (.xlsx o CSV con número y nombre)</label>
+<input type="file" id="lista_emp">
+</section>
+<section id="login">
+<h2>2. Iniciar sesión</h2>
+<form id="formaSesion">
+<label for="E">Tu número de empleado</label><input id="E" inputmode="numeric" required autocomplete="off">
+<small id="quien"></small>
+<label for="G">Nombre</label><input id="G" required autocomplete="off">
+<label for="F">Departamento</label><input id="F" required>
+<label for="Q">Correo electrónico</label><input id="Q" type="email" required autocomplete="off">
+<button>Entrar</button>
+</form>
+</section>
+<section id="sesionActiva" hidden>
+<small>Sesión de quien aplica</small><div id="datosSesion"></div>
+<button type="button" id="salir" class="sec">Cerrar sesión / cambiar usuario</button>
+</section>
+<section id="captura" hidden>
+<h2>2. Nueva preventiva</h2>
+<form id="forma">
+<label for="C">Área</label><select id="C" required></select>
+<label for="I">No. de empleado de a quien se aplica</label><input id="I" inputmode="numeric" required autocomplete="off">
+<small id="aviso"></small>
+<label for="J">Nombre de a quien se aplica</label><input id="J" required autocomplete="off">
+<label for="K">Hallazgo detectado</label><textarea id="K" rows="3" required></textarea>
+<label for="M">Acción según "Acciones por Categoría"</label><select id="M" required></select>
+<details id="mas"><summary id="resumen">Otros datos del Excel</summary>
+<label for="A">No. de determinante</label><input id="A" inputmode="numeric" required>
+<label for="B">Formato</label><input id="B" required>
+<label for="H">La persona es</label><select id="H"><option>Interna</option><option>Externa</option></select>
+<label for="L">Se trata de un(a)</label><select id="L"><option>Acto Inseguro</option><option>Condición Insegura</option></select>
+<label for="O">Acción correctiva por acto inseguro</label><input id="O" list="l_O">
+<label for="P">Estatus de la condición</label><input id="P" list="l_P">
+</details>
+<button>Guardar preventiva</button>
+</form>
+<datalist id="l_O"></datalist><datalist id="l_P"></datalist>
+</section>
+<section>
+<h2>3. Capturadas (<span id="total">0</span>)</h2>
+<button type="button" id="exportar">Descargar Excel</button>
+<div id="lista"></div>
+<button type="button" id="borrar" class="sec">Borrar capturas</button>
+<details><summary>Opcional: agregar a un Excel de preventivas que ya tiene registros</summary><small id="estadoBase"></small><input type="file" id="archivo"></details>
+</section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const leer = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d } catch (e) { return d } };
+const escribir = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true } catch (e) { alert('No se pudo guardar en el teléfono'); return false } };
+const clave = n => String(n ?? '').trim().replace(/^0+(?=.)/, '');
+const norm = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const L = [...'ABCDEFGHIJKLMNOPQ'];
+// Opciones de las listas: agrega aquí más áreas o acciones, entre comillas y separadas por coma
+const AREAS = ['Armado'];
+const ACCIONES = ['III. Procedimiento (18) No cumplir Mecánica / Procedimiento / Ley / Norma/ Reglamento.'];
+const VACIO = { nombre: 'Preventivas', filas: [], ultima: 1, b64: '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' };
+let base = leer('p_base', VACIO), nuevos = leer('p_nuevos', []), lista = leer('p_plantilla', {}), info = leer('p_info', null), sesion = leer('p_sesion', null);
+if (sesion && !String(sesion.Q).includes('@')) sesion = null; // sesiones anteriores sin correo
+
+// ---------- Lectura de archivos ----------
+// ---------- Lectura de la base ----------
+function csv(texto) {
+  const primera = texto.split('\n')[0];
+  const sep = [';', '\t', ','].find(s => primera.includes(s)) || ',';
+  const filas = []; let fila = [], v = '', q = false;
+  for (let i = 0; i < texto.length; i++) {
+    const c = texto[i];
+    if (q) { if (c === '"') { if (texto[i+1] === '"') { v += '"'; i++ } else q = false } else v += c }
+    else if (c === '"') q = true;
+    else if (c === sep) { fila.push(v); v = '' }
+    else if (c === '\n') { fila.push(v); filas.push(fila); fila = []; v = '' }
+    else if (c !== '\r') v += c;
+  }
+  if (v || fila.length) { fila.push(v); filas.push(fila) }
+  return filas;
+}
+function abrirZip(buf) {
+  const d = new DataView(buf), u = new Uint8Array(buf), dec = new TextDecoder();
+  let fin = u.length - 22; while (fin >= 0 && d.getUint32(fin, true) !== 0x06054b50) fin--;
+  if (fin < 0) throw new Error('El archivo no es un Excel .xlsx válido');
+  const partes = []; let p = d.getUint32(fin + 16, true);
+  for (let i = 0; i < d.getUint16(fin + 10, true); i++) {
+    const ln = d.getUint16(p+28, true), ini = d.getUint32(p+42, true), tam = d.getUint32(p+20, true);
+    const datos = ini + 30 + d.getUint16(ini+26, true) + d.getUint16(ini+28, true);
+    partes.push({ nombre: dec.decode(u.subarray(p+46, p+46+ln)), metodo: d.getUint16(p+10, true), crc: d.getUint32(p+16, true),
+      largo: d.getUint32(p+24, true), bytes: u.subarray(datos, datos + tam) });
+    p += 46 + ln + d.getUint16(p+30, true) + d.getUint16(p+32, true);
+  }
+  return partes;
+}
+async function texto(partes, nombre) {
+  const x = partes.find(p => p.nombre === nombre); if (!x) return '';
+  return x.metodo ? new Response(new Blob([x.bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text() : new TextDecoder().decode(x.bytes);
+}
+const hoja1 = partes => partes.map(p => p.nombre).filter(n => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort((a,b) => a.match(/\d+/)[0] - b.match(/\d+/)[0])[0];
+async function filasExcel(buf, nombreHoja) {
+  const partes = abrirZip(buf), tags = (n, t) => [...n.getElementsByTagNameNS('*', t)];
+  const xml = async n => new DOMParser().parseFromString(await texto(partes, n) || '<x/>', 'application/xml');
+  const cadenas = tags(await xml('xl/sharedStrings.xml'), 'si').map(s => tags(s, 't').map(t => t.textContent).join(''));
+  return tags(await xml(nombreHoja || hoja1(partes)), 'row').map(r => {
+    const fila = [];
+    tags(r, 'c').forEach((c, i) => {
+      const ref = (c.getAttribute('r') || '').match(/^[A-Z]+/);
+      const col = ref ? [...ref[0]].reduce((a, l) => a*26 + l.charCodeAt(0) - 64, 0) - 1 : i;
+      const tipo = c.getAttribute('t'), v = tags(c, 'v')[0];
+      fila[col] = tipo === 'inlineStr' ? tags(c, 't').map(t => t.textContent).join('') : !v ? '' : tipo === 's' ? cadenas[+v.textContent] : v.textContent;
+    });
+    const out = Array.from(fila, x => x ?? ''); out.num = +r.getAttribute('r'); return out;
+  });
+}
+const aB64 = buf => { let s = ''; for (const x of new Uint8Array(buf)) s += String.fromCharCode(x); return btoa(s) };
+const deB64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer;
+
+$('archivo').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  e.target.value = '';
+  try {
+    if (nuevos.length && !confirm('Hay ' + nuevos.length + ' capturas. Si ya las descargaste, acepta para cargar el nuevo archivo (se quitan de la app).')) return;
+    const buf = await f.arrayBuffer(), filas = await filasExcel(buf);
+    const enc = (filas[0] || []).map(norm);
+    if (!(enc[4] || '').includes('empleado') || !(enc[10] || '').includes('hallazgo'))
+      throw new Error('No tiene las columnas del formato de Preventivas');
+    const datos = filas.slice(1).filter(r => r.some(v => String(v).trim() !== ''));
+    const nueva = { nombre: f.name.replace(/\.xlsx$/i, ''), b64: aB64(buf), filas: datos.map(r => L.map((_, i) => String(r[i] ?? ''))),
+      ultima: datos.length ? datos[datos.length-1].num : 1 };
+    if (!escribir('p_base', nueva)) return;
+    base = nueva; nuevos = []; escribir('p_nuevos', nuevos); iniciar();
+    alert('Archivo cargado con ' + datos.length + ' registros');
+  } catch (err) { alert('No se pudo leer: ' + err.message) }
+};
+// Busca la fila de encabezados y las columnas, aunque haya títulos arriba
+function leerPlantilla(filas) {
+  for (let f = 0; f < Math.min(filas.length, 20); f++) {
+    const enc = Array.from(filas[f] || [], x => norm(x ?? ''));
+    const col = (si, no) => enc.findIndex(h => si.test(h) && !(no && no.test(h)));
+    const excluir = /nombre|seguro|nss|tel|jefe|fecha/;
+    let num = col(/empleado|colaborador|nomina/, excluir);
+    if (num < 0) num = col(/^(num|no\b|no\.|numero|id\b)/, excluir);
+    const nom = col(/nombre|colaborador|empleado/, /jefe|puesto|area|depart|centro|num|^no\b|^no\.|nomina|^id\b/);
+    if (num < 0 || nom < 0 || num === nom) continue;
+    const pat = col(/paterno/), mat = col(/materno/);
+    let dep = col(/depart|depto/); if (dep < 0) dep = col(/area/);
+    const base = {};
+    filas.slice(f + 1).forEach(r => {
+      const n = clave(r[num]); if (!n) return;
+      const nombre = [pat, mat, nom].filter(i => i >= 0).map(i => String(r[i] ?? '').trim()).filter(Boolean).join(' ');
+      if (nombre) base[n] = { n: nombre, d: dep < 0 ? '' : String(r[dep] ?? '').trim() };
+    });
+    if (Object.keys(base).length) return base;
+  }
+  return null;
+}
+$('lista_emp').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  e.target.value = '';
+  try {
+    const buf = await f.arrayBuffer(), b = new Uint8Array(buf);
+    let nueva = null;
+    if (b[0] === 0x50 && b[1] === 0x4B) {
+      const hojas = abrirZip(buf).map(p => p.nombre).filter(n => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort((a,b) => a.match(/\d+/)[0] - b.match(/\d+/)[0]);
+      for (const h of hojas) if (nueva = leerPlantilla(await filasExcel(buf, h))) break;
+    } else if (b[0] === 0xD0 && b[1] === 0xCF) throw new Error('Es un Excel antiguo (.xls) o protegido. Guárdalo como .xlsx sin contraseña.');
+    else {
+      let t; try { t = new TextDecoder('utf-8', {fatal: true}).decode(buf) } catch (x) { t = new TextDecoder('windows-1252').decode(buf) }
+      nueva = leerPlantilla(csv(t.replace(/^﻿/, '')));
+    }
+    if (!nueva) throw new Error('No encontré las columnas de número de empleado y nombre');
+    if (!escribir('p_plantilla', nueva)) return;
+    lista = nueva; info = { archivo: f.name, cuando: new Date().toLocaleString('es-MX', {hour12: false}) };
+    escribir('p_info', info); pintar(); if (!sesion) datosAplica(); datosAplicado();
+    alert('Plantilla cargada: ' + Object.keys(lista).length + ' empleados');
+  } catch (err) { alert('No se pudo leer: ' + err.message) }
+};
+
+// ---------- Captura ----------
+const todas = () => [...(base ? base.filas : []), ...nuevos.map(n => n.v)];
+const columna = i => [...new Set(todas().map(r => r[i]).filter(Boolean))];
+const busca = (col, num) => [...todas()].reverse().find(r => clave(r[col]) === clave(num));
+function datosAplica() {
+  const num = clave($('E').value), emp = lista[num], r = num && busca(4, num);
+  $('G').value = emp ? emp.n : r ? r[6] : '';
+  $('F').value = r ? r[5] : emp ? emp.d : '';
+  $('Q').value = r && r[16].includes('@') ? r[16] : '';
+  $('quien').textContent = num && !$('G').value ? 'Número no encontrado en la plantilla.' : '';
+}
+function datosAplicado() {
+  const num = clave($('I').value), emp = lista[num], r = num && num !== 'N/A' && busca(8, num);
+  const n = emp ? emp.n : r ? r[9] : '';
+  if (n) { $('J').value = n; $('J').dataset.auto = '1' } else if ($('J').dataset.auto) { $('J').value = ''; delete $('J').dataset.auto }
+  $('aviso').textContent = num && num !== 'N/A' && !n ? 'Número no encontrado en la plantilla.' : '';
+}
+$('E').oninput = datosAplica;
+$('formaSesion').onsubmit = ev => {
+  ev.preventDefault();
+  const nueva = {}; ['E','F','G','Q'].forEach(k => nueva[k] = $(k).value.trim());
+  if (!escribir('p_sesion', nueva)) return;
+  sesion = nueva; pintar(); window.scrollTo(0, 0);
+};
+$('salir').onclick = () => {
+  if (!confirm('¿Cerrar la sesión? Las capturas guardadas no se borran.')) return;
+  sesion = null; try { localStorage.removeItem('p_sesion') } catch (e) {}
+  $('formaSesion').reset(); $('quien').textContent = ''; pintar();
+};
+$('I').oninput = datosAplicado;
+$('J').oninput = () => delete $('J').dataset.auto;
+$('H').onchange = () => { const ext = $('H').value === 'Externa'; $('I').value = ext ? 'N/A' : ''; $('I').readOnly = ext; datosAplicado() };
+const resumen = () => $('resumen').textContent = 'Otros datos: ' + [$('L').value, $('O').value, $('P').value].filter(Boolean).join(' · ');
+['L','O','P'].forEach(k => $(k).addEventListener('input', resumen));
+// Un campo requerido vacío dentro del bloque cerrado debe poder verse
+$('forma').addEventListener('invalid', e => { if ($('mas').contains(e.target)) $('mas').open = true }, true);
+function iniciar() {
+  const previo = nuevos.length ? nuevos[nuevos.length-1].v : base && base.filas[base.filas.length-1];
+  $('forma').reset(); $('I').readOnly = false; delete $('J').dataset.auto;
+  [['C', AREAS, 2], ['M', ACCIONES, 12]].forEach(([k, fijas, i]) => $(k).innerHTML =
+    [...new Set([...fijas, ...columna(i)])].map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join(''));
+  [['O',14],['P',15]].forEach(([k,i]) => $('l_' + k).innerHTML = columna(i).map(v => `<option value="${esc(v)}">`).join(''));
+  if (previo) {
+    [['A',0],['B',1],['C',2],['M',12],['O',14],['P',15]].forEach(([k,i]) => $(k).value = previo[i]);
+    if ([...$('L').options].some(o => o.value === previo[11])) $('L').value = previo[11];
+  } else {
+    Object.entries({ A: '5578', B: 'SECOS', M: 'III. Procedimiento (18) No cumplir Mecánica / Procedimiento / Ley / Norma/ Reglamento.', O: 'Retroalimentación', P: 'Corregido' }).forEach(([k, v]) => $(k).value = v);
+  }
+  resumen(); pintar();
+}
+$('forma').onsubmit = ev => {
+  ev.preventDefault();
+  const d = new Date(), serial = (Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(1899, 11, 30)) / 864e5;
+  if (!sesion) return alert('Primero inicia sesión.');
+  const v = L.map(k => k in sesion ? sesion[k] : $(k) ? $(k).value.trim() : '');
+  v[3] = String(serial);
+  v[13] = String(v[7] === 'Externa' ? 0 : todas().filter(r => clave(r[8]) === clave(v[8])).length);
+  const nuevo = { v, cuando: d.toLocaleDateString('es-MX') };
+  if (!escribir('p_nuevos', [...nuevos, nuevo])) return;
+  nuevos.push(nuevo); iniciar(); alert('Preventiva guardada');
+};
+function pintar() {
+  $('estadoBase').textContent = base.filas.length ? base.nombre + ': ' + base.filas.length + ' registros' : '';
+  const total = Object.keys(lista).length;
+  $('estadoEmp').className = total ? 'cargado' : '';
+  $('estadoEmp').textContent = !total ? 'Aún no hay plantilla cargada' : info
+    ? `✔ Excel cargado: ${info.archivo}\nActualizado en la app: ${info.cuando}\n${total} empleados`
+    : `✔ Plantilla cargada: ${total} empleados (vuelve a cargarla para registrar nombre y fecha)`;
+  $('login').hidden = !!sesion; $('sesionActiva').hidden = $('captura').hidden = !sesion;
+  if (sesion) $('datosSesion').innerHTML = `<b>${esc(sesion.G)}</b><br>${esc(sesion.E)} · ${esc(sesion.F)}<br>${esc(sesion.Q)}`;
+  $('total').textContent = nuevos.length;
+  $('lista').innerHTML = nuevos.map((n, i) => `<div class="reg"><b>${esc(n.v[8])} ${esc(n.v[9])}</b><br>${esc(n.v[10])}<br><small>${esc(n.cuando)} · ${esc(n.v[2])}</small><br><button type="button" data-i="${i}">Eliminar</button></div>`).reverse().join('');
+}
+$('lista').onclick = e => {
+  const i = e.target.dataset.i; if (i === undefined || !confirm('¿Eliminar esta captura?')) return;
+  nuevos.splice(+i, 1); escribir('p_nuevos', nuevos); pintar();
+};
+
+// ---------- Excel: agrega filas al archivo original ----------
+const TCRC = Array.from({length: 256}, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xEDB88320 ^ (n >>> 1) : n >>> 1; return n >>> 0 });
+const crc = b => { let c = ~0; for (const x of b) c = TCRC[(c ^ x) & 255] ^ (c >>> 8); return ~c >>> 0 };
+function zip(partes) {
+  const enc = new TextEncoder(), cuerpo = [], indice = []; let pos = 0, tamIndice = 0;
+  const bloque = campos => { const b = new Uint8Array(campos.reduce((a, c) => a + c[0], 0)), d = new DataView(b.buffer); let p = 0;
+    for (const [t, v] of campos) { t === 2 ? d.setUint16(p, v, true) : d.setUint32(p, v, true); p += t } return b };
+  for (const x of partes) {
+    const n = enc.encode(x.nombre);
+    const comun = [[2,20],[2,0x800],[2,x.metodo],[2,0],[2,33],[4,x.crc],[4,x.bytes.length],[4,x.largo],[2,n.length],[2,0]];
+    const local = bloque([[4,0x04034b50], ...comun]);
+    const central = bloque([[4,0x02014b50],[2,20], ...comun, [2,0],[2,0],[2,0],[4,0],[4,pos]]);
+    cuerpo.push(local, n, x.bytes); indice.push(central, n);
+    pos += local.length + n.length + x.bytes.length; tamIndice += central.length + n.length;
+  }
+  const fin = bloque([[4,0x06054b50],[2,0],[2,0],[2,partes.length],[2,partes.length],[4,tamIndice],[4,pos],[2,0]]);
+  return new Blob([...cuerpo, ...indice, fin], {type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+}
+function reemplazar(partes, nombre, contenido) {
+  const bytes = new TextEncoder().encode(contenido);
+  Object.assign(partes.find(p => p.nombre === nombre), { metodo: 0, bytes, largo: bytes.length, crc: crc(bytes) });
+}
+async function libro() {
+  const partes = abrirZip(deB64(base.b64)), nombreHoja = hoja1(partes);
+  let hoja = await texto(partes, nombreHoja);
+  const filas = hoja.match(/<row\b[^>]*?(\/>|>[\s\S]*?<\/row>)/g) || [];
+  const num = f => +f.match(/ r="(\d+)"/)[1];
+  const modelo = filas.find(f => num(f) === (base.ultima > 1 ? base.ultima : 2)) || '';
+  const estilo = {};
+  for (const c of modelo.matchAll(/<c r="([A-Z]+)\d+"(?: s="(\d+)")?/g)) estilo[c[1]] = c[2];
+  const limpio = s => esc(s.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, ''));
+  const agregadas = nuevos.map((n, j) => {
+    const r = base.ultima + 1 + j;
+    return `<row r="${r}" spans="1:17" ht="46.5" customHeight="1">` + L.map((k, i) => {
+      const v = n.v[i], s = estilo[k] !== undefined ? ` s="${estilo[k]}"` : '';
+      const numero = 'ADEN'.includes(k) && /^([1-9]\d*|0)(\.\d+)?$/.test(v);
+      return numero ? `<c r="${k}${r}"${s}><v>${v}</v></c>` : `<c r="${k}${r}"${s} t="inlineStr"><is><t xml:space="preserve">${limpio(v)}</t></is></c>`;
+    }).join('') + '</row>';
+  });
+  const fin = base.ultima + nuevos.length;
+  const todasFilas = [...filas.filter(f => num(f) <= base.ultima), ...agregadas, ...filas.filter(f => num(f) > fin)];
+  hoja = hoja.replace(/<sheetData>[\s\S]*<\/sheetData>|<sheetData\/>/, () => '<sheetData>' + todasFilas.join('') + '</sheetData>')
+             .replace(/<dimension ref="[^"]*"\/>/, `<dimension ref="A1:Q${Math.max(fin, ...filas.map(num))}"/>`);
+  reemplazar(partes, nombreHoja, hoja);
+  return zip(partes);
+}
+$('exportar').onclick = async () => {
+  if (!nuevos.length) return alert('No hay capturas nuevas.');
+  try {
+    const nombre = 'Preventivas_2026.xlsx';
+    const blob = await libro();
+    if (window.Android) {
+      const r = new FileReader(); r.onload = () => Android.guardarArchivo(nombre, r.result.split(',')[1]); r.readAsDataURL(blob);
+    } else {
+      let dl = null;
+      try { dl = window.claude && window.claude.use ? await window.claude.use('downloads') : null } catch (e) { dl = null }
+      if (dl) {
+        try { await dl.save({ filename: nombre, data: blob }) }
+        catch (e) { if (!e || e.code !== 'declined') alert('No se pudo guardar el archivo: ' + ((e && e.message) || e)) }
+      } else {
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nombre; a.click();
+      }
+    }
+  } catch (err) { alert('No se pudo generar el Excel: ' + err.message) }
+};
+$('borrar').onclick = () => {
+  if (!confirm('¿Ya descargaste el Excel? Se borrarán las capturas y el archivo opcional.')) return;
+  nuevos = []; base = VACIO; escribir('p_nuevos', nuevos); try { localStorage.removeItem('p_base') } catch (e) {} iniciar();
+};
+iniciar();
+</script></body></html>
