@@ -65,7 +65,9 @@ details{margin-top:12px}summary{font-size:14px;color:#616e7c;padding:6px 0}.reg 
 </section>
 <section>
 <h2>3. Capturadas (<span id="total">0</span>)</h2>
-<button type="button" id="exportar">Descargar Excel</button>
+<small id="estadoEnvio"></small>
+<button type="button" id="reenviar" hidden>Reenviar pendientes al maestro</button>
+<button type="button" id="exportar" class="sec">Descargar Excel (copia local)</button>
 <div id="lista"></div>
 <button type="button" id="borrar" class="sec">Borrar capturas</button>
 <details><summary>Opcional: agregar a un Excel de preventivas que ya tiene registros</summary><small id="estadoBase"></small><input type="file" id="archivo"></details>
@@ -79,6 +81,8 @@ const clave = n => String(n ?? '').trim().replace(/^0+(?=.)/, '');
 const norm = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const L = [...'ABCDEFGHIJKLMNOPQ'];
+// Pega aquí la URL de tu Apps Script (termina en /exec). Si se deja vacía, la app funciona como antes (solo local).
+const URL_MAESTRO = 'https://script.google.com/macros/s/AKfycbwyUOsEzWjeGuE5-gl_8sHAlb_5j22wsdTiRtRUh1z-sr9ZGJAz-tUXp1_2gsswnOub/exec';
 // Opciones de las listas: agrega aquí más áreas o acciones, entre comillas y separadas por coma
 const AREAS = ['Armado'];
 const ACCIONES = ['III. Procedimiento (18) No cumplir Mecánica / Procedimiento / Ley / Norma/ Reglamento.'];
@@ -258,9 +262,9 @@ $('forma').onsubmit = ev => {
   const v = L.map(k => k in sesion ? sesion[k] : $(k) ? $(k).value.trim() : '');
   v[3] = String(serial);
   v[13] = String(v[7] === 'Externa' ? 0 : todas().filter(r => clave(r[8]) === clave(v[8])).length);
-  const nuevo = { v, cuando: d.toLocaleDateString('es-MX') };
+  const nuevo = { v, cuando: d.toLocaleDateString('es-MX'), id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), env: false };
   if (!escribir('p_nuevos', [...nuevos, nuevo])) return;
-  nuevos.push(nuevo); iniciar(); alert('Preventiva guardada');
+  nuevos.push(nuevo); iniciar(); enviarPendientes(); alert('Preventiva guardada');
 };
 function pintar() {
   $('estadoBase').textContent = base.filas.length ? base.nombre + ': ' + base.filas.length + ' registros' : '';
@@ -272,10 +276,15 @@ function pintar() {
   $('login').hidden = !!sesion; $('sesionActiva').hidden = $('captura').hidden = !sesion;
   if (sesion) $('datosSesion').innerHTML = `<b>${esc(sesion.G)}</b><br>${esc(sesion.E)} · ${esc(sesion.F)}<br>${esc(sesion.Q)}`;
   $('total').textContent = nuevos.length;
-  $('lista').innerHTML = nuevos.map((n, i) => `<div class="reg"><b>${esc(n.v[8])} ${esc(n.v[9])}</b><br>${esc(n.v[10])}<br><small>${esc(n.cuando)} · ${esc(n.v[2])}</small><br><button type="button" data-i="${i}">Eliminar</button></div>`).reverse().join('');
+  const pend = nuevos.filter(n => !n.env).length;
+  $('estadoEnvio').textContent = !URL_MAESTRO ? '' : enviando ? 'Enviando al maestro...' : pend ? pend + ' pendiente(s) de enviar al maestro' : nuevos.length ? '✔ Todo enviado al maestro' : '';
+  $('reenviar').hidden = !URL_MAESTRO || !pend || enviando;
+  $('lista').innerHTML = nuevos.map((n, i) => `<div class="reg"><b>${esc(n.v[8])} ${esc(n.v[9])}</b><br>${esc(n.v[10])}<br><small>${esc(n.cuando)} · ${esc(n.v[2])}${URL_MAESTRO ? (n.env ? ' · ✔ En el maestro' : ' · ⏳ Pendiente') : ''}</small><br><button type="button" data-i="${i}">Eliminar</button></div>`).reverse().join('');
 }
 $('lista').onclick = e => {
-  const i = e.target.dataset.i; if (i === undefined || !confirm('¿Eliminar esta captura?')) return;
+  const i = e.target.dataset.i; if (i === undefined) return;
+  const ya = nuevos[+i] && nuevos[+i].env;
+  if (!confirm(ya ? 'Esta captura YA está en el Excel maestro. Eliminarla aquí no la quita del maestro. ¿Eliminar de la app?' : '¿Eliminar esta captura?')) return;
   nuevos.splice(+i, 1); escribir('p_nuevos', nuevos); pintar();
 };
 
@@ -345,8 +354,33 @@ $('exportar').onclick = async () => {
   } catch (err) { alert('No se pudo generar el Excel: ' + err.message) }
 };
 $('borrar').onclick = () => {
-  if (!confirm('¿Ya descargaste el Excel? Se borrarán las capturas y el archivo opcional.')) return;
+  const sinEnviar = URL_MAESTRO ? nuevos.filter(n => !n.env).length : 0;
+  if (sinEnviar && !confirm('Hay ' + sinEnviar + ' capturas SIN enviar al maestro. Si continúas se perderán.')) return;
+  if (!confirm(URL_MAESTRO ? '¿Borrar las capturas de esta app? Las que ya se enviaron siguen en el maestro.' : '¿Ya descargaste el Excel? Se borrarán las capturas y el archivo opcional.')) return;
   nuevos = []; base = VACIO; escribir('p_nuevos', nuevos); try { localStorage.removeItem('p_base') } catch (e) {} iniciar();
 };
+// ---------- Envío al Excel maestro (Google Sheets) ----------
+let enviando = false;
+async function enviarPendientes(manual) {
+  if (!URL_MAESTRO || enviando) return;
+  const pend = nuevos.filter(n => !n.env);
+  if (!pend.length) return;
+  enviando = true; pintar();
+  let error = '';
+  for (const n of pend) {
+    try {
+      const r = await fetch(URL_MAESTRO, { method: 'POST', body: JSON.stringify({ id: n.id, v: n.v }) });
+      const j = await r.json();
+      if (!j.ok) throw new Error(j.error || 'Respuesta inválida del servidor');
+      n.env = true; if (j.n !== undefined) n.v[13] = String(j.n);
+      escribir('p_nuevos', nuevos);
+    } catch (e) { error = e.message || String(e); break; }
+  }
+  enviando = false; pintar();
+  if (error && manual) alert('No se pudo enviar (se reintentará solo con conexión): ' + error);
+}
+$('reenviar').onclick = () => enviarPendientes(true);
+window.addEventListener('online', () => enviarPendientes());
 iniciar();
+enviarPendientes();
 </script></body></html>
