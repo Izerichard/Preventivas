@@ -21,19 +21,19 @@ details{margin-top:12px}summary{font-size:14px;color:#616e7c;padding:6px 0}.reg 
 </style></head><body>
 <header>Preventivas de seguridad</header>
 <main>
-<section>
+<section hidden>
 <h2>1. Base de datos de plantilla</h2>
 <small id="estadoEmp"></small>
-<label for="lista_emp">Cargar plantilla de personal (.xlsx o CSV con número y nombre)</label>
+<label for="lista_emp">Cargar plantilla de personal (opcional si hay internet; .xlsx o CSV)</label>
 <input type="file" id="lista_emp">
 </section>
 <section id="login">
-<h2>2. Iniciar sesión</h2>
+<h2>1. Iniciar sesión</h2>
 <form id="formaSesion">
 <label for="E">Tu número de empleado</label><input id="E" inputmode="numeric" required autocomplete="off">
 <small id="quien"></small>
-<label for="G">Nombre</label><input id="G" required autocomplete="off">
-<label for="F">Departamento</label><input id="F" required>
+<label for="G">Nombre</label><input id="G" autocomplete="off" placeholder="Se llena solo al entrar">
+<label for="F">Departamento</label><input id="F" placeholder="Se llena solo al entrar">
 <label for="Q">Correo electrónico</label><input id="Q" type="email" required autocomplete="off">
 <button>Entrar</button>
 </form>
@@ -223,9 +223,26 @@ function datosAplicado() {
   $('aviso').textContent = num && num !== 'N/A' && !n ? 'Número no encontrado en la plantilla.' : '';
 }
 $('E').oninput = datosAplica;
-$('formaSesion').onsubmit = ev => {
+$('formaSesion').onsubmit = async ev => {
   ev.preventDefault();
   const nueva = {}; ['E','F','G','Q'].forEach(k => nueva[k] = $(k).value.trim());
+  if (URL_MAESTRO) {
+    const num = clave(nueva.E), auth = leer('p_auth', []);
+    try {
+      const j = await api({ accion: 'login', num });
+      if (!j.ok) throw new Error(j.error || 'Respuesta inválida del servidor');
+      if (!j.autorizado) {
+        escribir('p_auth', auth.filter(x => x !== num));
+        return alert('Tu número de empleado no está autorizado para capturar. Pide al administrador que te agregue.');
+      }
+      if (!auth.includes(num)) escribir('p_auth', [...auth, num]);
+      nueva.G = nueva.G || j.nombre || ''; nueva.F = nueva.F || j.depto || '';
+    } catch (err) {
+      if (!auth.includes(num)) return alert('No se pudo verificar tu número (' + (err.message || err) + '). El primer inicio de sesión necesita internet.');
+    }
+  }
+  if (!nueva.G) return alert('Escribe tu nombre.');
+  if (!nueva.F) return alert('Escribe tu departamento.');
   if (!escribir('p_sesion', nueva)) return;
   sesion = nueva; pintar(); window.scrollTo(0, 0);
 };
@@ -234,7 +251,19 @@ $('salir').onclick = () => {
   sesion = null; try { localStorage.removeItem('p_sesion') } catch (e) {}
   $('formaSesion').reset(); $('quien').textContent = ''; pintar();
 };
-$('I').oninput = datosAplicado;
+let tBuscar;
+function buscarServidor() {
+  clearTimeout(tBuscar);
+  const num = clave($('I').value);
+  if (!URL_MAESTRO || !sesion || !num || num === 'N/A' || ($('J').value && !$('J').dataset.auto)) return;
+  tBuscar = setTimeout(async () => {
+    try {
+      const j = await api({ accion: 'buscar', quien: clave(sesion.E), num });
+      if (j.ok && j.nombre && clave($('I').value) === num) { $('J').value = j.nombre; $('J').dataset.auto = '1'; $('aviso').textContent = ''; }
+    } catch (e) {}
+  }, 450);
+}
+$('I').oninput = () => { datosAplicado(); buscarServidor(); };
 $('J').oninput = () => delete $('J').dataset.auto;
 $('H').onchange = () => { const ext = $('H').value === 'Externa'; $('I').value = ext ? 'N/A' : ''; $('I').readOnly = ext; datosAplicado() };
 const resumen = () => $('resumen').textContent = 'Otros datos: ' + [$('L').value, $('O').value, $('P').value].filter(Boolean).join(' · ');
@@ -360,9 +389,14 @@ $('borrar').onclick = () => {
   nuevos = []; base = VACIO; escribir('p_nuevos', nuevos); try { localStorage.removeItem('p_base') } catch (e) {} iniciar();
 };
 // ---------- Envío al Excel maestro (Google Sheets) ----------
+const api = async datos => (await fetch(URL_MAESTRO, { method: 'POST', body: JSON.stringify(datos) })).json();
 let enviando = false;
 async function enviarPendientes(manual) {
   if (!URL_MAESTRO || enviando) return;
+  // Capturas hechas con la versión anterior no traen ID: se les asigna uno para poder enviarlas
+  let cambio = false;
+  nuevos.forEach(n => { if (!n.id) { n.id = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); n.env = false; cambio = true } });
+  if (cambio) escribir('p_nuevos', nuevos);
   const pend = nuevos.filter(n => !n.env);
   if (!pend.length) return;
   enviando = true; pintar();
